@@ -9,11 +9,12 @@ A pixel cat that lives on your GNOME desktop. It runs a pomodoro timer, reminds 
 - **Mouse friend:** when no timer is running, it follows your mouse and taps it with a paw when the mouse stops.
 - **Burnout help:** stops the timer and guides one minute of slow breathing.
 - **To-do notes with reminders:** write `call mom at 3pm` or `tea in 20 min` and the cat reminds you.
+- **Calendar:** reminds you 10 minutes before an event, warns you if one starts during your focus timer, and tells you once a day what is planned. To use Google Calendar and Google Tasks, add your account in Settings, Online Accounts. The cat only reads them. Google does not share the time of a task, only its date.
 - **Laptop warnings:** speaks up when the battery is low, or memory or disk is almost full.
 - **Play:** pet it, drag it, give it treats, play chase. It dances when music plays.
 - **Make it yours:** name, size, and white, black, grey or orange fur.
 
-It uses no internet and no account. Your notes stay on your computer.
+The cat itself does not connect to the internet and needs no account. Your notes stay on your computer.
 
 ## Install
 

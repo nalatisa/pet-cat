@@ -10,6 +10,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {getPointerWatcher} from 'resource:///org/gnome/shell/ui/pointerWatcher.js';
 
+import {Events, daySummary, dueTasks, fetchTasks, startingWithin} from './agenda.js';
 import {Alarm, Brain, partOfDay} from './brain.js';
 import {TimerCard} from './card.js';
 import {Cover, closeTab} from './cover.js';
@@ -34,6 +35,10 @@ const TAP_SECONDS = 8;
 const TAP_REACH = 24; // the mouse may move this far before the cat gets up
 const FOLLOW_SECONDS = 60; // of a still mouse, then the cat wanders off
 const LOOK_SECONDS = 5 * 60;
+const EVENT_LEAD = 10 * 60;
+const EVENT_SECONDS = 60;
+const AGENDA_WAIT = 20; // after login, while calendars load
+const TASKS_EVERY = 5 * 60;
 const PLAY_SECONDS = 20;
 const PET_TRAVEL = 250; // px of stroking that counts as petting
 const DRAG_START = 8;
@@ -73,7 +78,7 @@ const alarms = {
     ram: new Alarm(v => v >= 90, v => v < 80),
     disk: new Alarm(v => v >= 90, v => v < 88),
 };
-const told = {hello: false, night: false, reminders: new Set()};
+const told = {hello: false, night: false, reminders: new Set(), events: new Set(), day: ''};
 
 const clock = () => Date.now() / 1000;
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -113,6 +118,10 @@ export default class PetCat extends Extension {
         this._mouseAt = 0;
         this._allowUntil = 0;
         this._caught = null;
+        this._events = new Events();
+        this._tasks = [];
+        this._tasksAt = 0;
+        this._agendaAt = clock() + AGENDA_WAIT;
 
         // Kept at 1x1 with its children overflowing: GNOME's drag and drop also
         // hits non-reactive actors, so a full-screen layer would swallow every drop.
@@ -267,6 +276,7 @@ export default class PetCat extends Extension {
 
         heading('Company');
         menu.addMenuItem(this._switch('Follow and tap my mouse', 'follow-mouse'));
+        menu.addMenuItem(this._switch('Calendar events and tasks', 'calendar'));
         menu.addMenuItem(this._switch('Water, eyes and bedtime', 'care-reminders'));
         menu.addMenuItem(this._switch('Battery, RAM and storage', 'laptop-warnings'));
         menu.addMenuItem(this._switch('Dance to music', 'dance'));
@@ -546,6 +556,7 @@ export default class PetCat extends Extension {
         const idle = global.backend.get_core_idle_monitor().get_idletime() / 1000;
         const shown = this._settings.get_boolean('shown');
         this._checkReminders(now);
+        this._checkAgenda(now);
         if (shown)
             this._react(brain.tick(now, idle), now);
         if (shown)
@@ -665,6 +676,58 @@ export default class PetCat extends Extension {
 
     // Reminders. A GNOME notification goes out once for each, so none is missed
     // while the cat is hidden. The cat itself keeps asking until it is clicked.
+
+    // Calendar events and Google tasks
+
+    _calendar(now) {
+        return this._settings.get_boolean('calendar')
+            ? this._events.get(Main.panel.statusArea.dateMenu, now) : [];
+    }
+
+    _checkAgenda(now) {
+        if (!this._settings.get_boolean('calendar'))
+            return;
+        if (now >= this._tasksAt) {
+            this._tasksAt = now + TASKS_EVERY;
+            fetchTasks().then(tasks => {
+                this._tasks = tasks;
+            }, e => console.warn(`Pet Cat could not read tasks: ${e.message}`));
+        }
+
+        const events = this._calendar(now);
+        for (const {id, date, summary} of startingWithin(events, now, EVENT_LEAD)) {
+            const key = `${id} ${date.getTime()}`;
+            if (told.events.has(key))
+                continue;
+            told.events.add(key);
+            const time = this._when(date / 1000);
+            const wait = Math.ceil((date / 1000 - now) / 60);
+            Main.notify(summary, `Starts at ${time}`);
+            this._tell(`${shorten(summary, 60)} starts in ${wait} min, at ${time}.`, EVENT_SECONDS, now);
+            this._hop();
+        }
+
+        // Once a day, when you are not busy.
+        const today = new Date(now * 1000).toDateString();
+        if (told.day === today || now < this._agendaAt || new Date(now * 1000).getHours() < 5 ||
+            brain.mode === 'focus' || brain.mode === 'breathe' || now < brain.hiddenUntil)
+            return;
+        const day = daySummary(events.map(e => ({...e, summary: shorten(e.summary)})),
+            dueTasks(this._tasks, now).map(task => shorten(task)), now, at => this._when(at));
+        if (day) {
+            told.day = today;
+            this._notices.push(day);
+        }
+    }
+
+    _startFocus(now) {
+        brain.start(now);
+        const [event] = startingWithin(this._calendar(now), now, brain.focusLength);
+        if (event) {
+            this._tell(`${shorten(event.summary, 60)} starts at ${this._when(event.date / 1000)}, ` +
+                'before this timer ends.', 10, now);
+        }
+    }
 
     _dueTodos(now) {
         return this._todos.filter(([, done, due]) => !done && due > 0 && due <= now);
@@ -1256,7 +1319,7 @@ export default class PetCat extends Extension {
             add('Pause', 'media-playback-pause-symbolic', now => brain.pause(now));
         else
             add(`Start focus (${minutes(brain.focusLength)})`, 'media-playback-start-symbolic',
-                now => brain.start(now));
+                now => this._startFocus(now));
         if (timed) {
             add(brain.mode === 'focus' ? 'Skip to break' : 'Skip break',
                 'media-skip-forward-symbolic', now => brain.skip(now));

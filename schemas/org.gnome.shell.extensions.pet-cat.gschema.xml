@@ -19,6 +19,7 @@
     <key name="laptop-warnings" type="b"><default>true</default></key>
     <key name="dance" type="b"><default>true</default></key>
     <key name="follow-mouse" type="b"><default>true</default></key>
+    <key name="calendar" type="b"><default>true</default></key>
     <key name="guard" type="b"><default>true</default></key>
     <key name="guard-sites" type="s">
       <summary>Pages covered during focus, by name, separated by commas</summary>

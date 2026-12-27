@@ -1,4 +1,5 @@
 // Run with: gjs -m test.js
+import {daySummary, dueTasks, startingWithin} from './agenda.js';
 import {Alarm, CARE_EVERY, partOfDay, Brain, FOCUS, BREAK, LONG_BREAK, BREATHE, NUDGE_AFTER, NUDGE_AGAIN} from './brain.js';
 import {blockedSite, isBrowser} from './guard.js';
 import {parseReminder} from './reminders.js';
@@ -170,5 +171,31 @@ for (const [name, grid] of Object.entries(SPRITES)) {
     if (name.startsWith('tap'))
         rows.forEach((row, y) => eq(row.length, WIDTH, `${name} row ${y}`));
 }
+
+// Agenda, also seen from 13:10 on 27 December.
+const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute);
+const event = (summary, date, end) => ({id: summary, summary, date, end});
+const events = [
+    event('late call', at(27, 20), at(27, 21)),
+    event('standup', at(27, 13, 20), at(27, 13, 30)),
+    event('lunch', at(27, 12), at(27, 14)),
+    event('holiday', at(27, 0), at(28, 0)),
+    event('tomorrow', at(28, 9), at(28, 10)),
+];
+const titles = seconds => startingWithin(events, noon, seconds).map(e => e.summary).join();
+eq(titles(599), '', 'not yet');
+eq(titles(600), 'standup', 'ten minutes before');
+eq(titles(86400), 'standup,late call,tomorrow', 'in order, without all-day or running events');
+const hours = s => `${new Date(s * 1000).getHours()}h`;
+eq(daySummary(events, ['pay rent', 'b', 'c'], noon, hours),
+    'Next today: standup at 13h and 1 more. All day: holiday. To finish: pay rent and 2 more.', 'day');
+eq(daySummary([events[4]], [], noon, hours), '', 'nothing today');
+eq(dueTasks([
+    'BEGIN:VTODO\r\nSUMMARY:pay rent\\, and a very long\r\n  line\r\nDUE;VALUE=DATE:20261227\r\nEND:VTODO',
+    'SUMMARY:late\nDUE;VALUE=DATE:20261220\nSTATUS:NEEDS-ACTION',
+    'SUMMARY:done\nDUE;VALUE=DATE:20261227\nSTATUS:COMPLETED',
+    'SUMMARY:tomorrow\nDUE;VALUE=DATE:20261228',
+    'SUMMARY:some day',
+], noon).join('|'), 'pay rent, and a very long line|late', 'due tasks');
 
 print('ok');
