@@ -1,10 +1,8 @@
 // Calendar events and tasks, read from GNOME's own calendar service. Nothing here writes.
 // Events are {id, date, end, summary}, as GNOME's top bar clock keeps them.
-import Gio from 'gi://Gio';
-import GLib from 'gi://GLib';
+import {readTask} from './sync.js';
 
 const DAY = 24 * 60 * 60 * 1000;
-const EDS = 'org.gnome.evolution.dataserver';
 
 export const dayStart = (ms, days = 0) => {
     const d = new Date(ms);
@@ -40,49 +38,9 @@ export function daySummary(events, tasks, now, time) {
 export function dueTasks(vtodos, now) {
     const d = new Date(now * 1000);
     const today = (d.getFullYear() * 100 + d.getMonth() + 1) * 100 + d.getDate();
-    return vtodos.map(raw => raw.replace(/\r?\n[ \t]/g, ''))
-        .filter(todo => !/^STATUS:(COMPLETED|CANCELLED)/m.test(todo) &&
-            Number(todo.match(/^DUE[^:\n]*:(\d{8})/m)?.[1] ?? Infinity) <= today)
-        .map(todo => (todo.match(/^SUMMARY[^:\n]*:(.*)$/m)?.[1] ?? '').trim()
-            .replace(/\\n/gi, ' ').replace(/\\(.)/g, '$1'))
-        .filter(Boolean);
-}
-
-function call(name, path, iface, method, args = null) {
-    return new Promise((resolve, reject) => Gio.DBus.session.call(
-        name, path, iface, method, args, null, Gio.DBusCallFlags.NONE, 30000, null,
-        (bus, result) => {
-            try {
-                resolve(bus.call_finish(result).recursiveUnpack());
-            } catch (e) {
-                reject(e);
-            }
-        }));
-}
-
-// Every unfinished Google task as raw iCalendar text.
-export async function fetchTasks() {
-    const [names] = await call('org.freedesktop.DBus', '/org/freedesktop/DBus',
-        'org.freedesktop.DBus', 'ListNames');
-    // The names end in a version number that changes between releases.
-    const find = part => names.find(n => n.startsWith(`${EDS}.${part}`));
-    const sources = find('Sources'), calendar = find('Calendar');
-    if (!sources || !calendar)
-        return [];
-    const [objects] = await call(sources, '/org/gnome/evolution/dataserver/SourceManager',
-        'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects');
-    const lists = Object.values(objects).map(o => o[`${EDS}.Source`])
-        .filter(s => /^\[Task List\]/m.test(s?.Data) && /^BackendName=gtasks/m.test(s.Data));
-    const found = [];
-    for (const {UID} of lists) {
-        const [path, bus] = await call(calendar, '/org/gnome/evolution/dataserver/CalendarFactory',
-            `${EDS}.CalendarFactory`, 'OpenTaskList', new GLib.Variant('(s)', [UID]));
-        await call(bus, path, `${EDS}.Calendar`, 'Open');
-        const [todos] = await call(bus, path, `${EDS}.Calendar`, 'GetObjectList',
-            new GLib.Variant('(s)', ['(not (is-completed?))']));
-        found.push(...todos);
-    }
-    return found;
+    return vtodos.map(readTask)
+        .filter(({text, done, date}) => text && !done && date && Number(date) <= today)
+        .map(({text}) => text);
 }
 
 // Today's and tomorrow's events. GNOME loads only the month that its clock menu shows,

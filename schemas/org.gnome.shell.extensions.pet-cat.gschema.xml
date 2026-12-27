@@ -26,14 +26,19 @@
       <summary>Pages covered during focus, by name, separated by commas</summary>
       <default>"Instagram, TikTok, Facebook, X, Reddit, Netflix"</default>
     </key>
-    <key name="todos" type="a(sb)">
-      <summary>Old to-do list without times, moved into "notes" at startup</summary>
+    <key name="notes" type="a(sbx)">
+      <summary>Old notes without an id, moved into "items" at startup</summary>
       <default>[]</default>
     </key>
-    <key name="notes" type="a(sbx)">
-      <summary>To-do list as (text, done, due), the current task first</summary>
-      <description>due is seconds since 1970, 0 for no reminder, negative once you have seen it.</description>
+    <key name="items" type="a(sbxs)">
+      <summary>Notes as (text, done, due, id), the current task first</summary>
+      <description>due is seconds since 1970, 0 for no reminder, negative once you have seen it. id links a note to its Google task, or is empty.</description>
       <default>[]</default>
+    </key>
+    <key name="sync-tasks" type="b"><default>false</default></key>
+    <key name="synced" type="a{s(sbs)}">
+      <summary>Google tasks as they were at the last sync: id, then text, done and date</summary>
+      <default>{}</default>
     </key>
   </schema>
 </schemalist>

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Pet Cat
+Comment=Notes and settings for the desktop cat
+Exec=gnome-extensions prefs pet-cat@local
+Icon=pet-cat
+Terminal=false
+Categories=Utility;
+Keywords=notes;pomodoro;timer;reminder;

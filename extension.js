@@ -10,14 +10,17 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {getPointerWatcher} from 'resource:///org/gnome/shell/ui/pointerWatcher.js';
 
-import {Events, daySummary, dueTasks, fetchTasks, startingWithin} from './agenda.js';
+import {Events, daySummary, dueTasks, startingWithin} from './agenda.js';
 import {Alarm, Brain, partOfDay} from './brain.js';
 import {TimerCard} from './card.js';
 import {Cover, closeTab} from './cover.js';
+import {GoogleTasks} from './google.js';
 import {blockedSite, isBrowser} from './guard.js';
 import {Laptop, hungriestApp} from './laptop.js';
+import {loadNotes, saveNotes, when} from './notes.js';
 import {parseReminder} from './reminders.js';
 import {FISH_HEIGHT, FISH_WIDTH, HEIGHT, WIDTH, furAndOutline, paint, paintFish} from './sprites.js';
+import {syncNotes} from './sync.js';
 
 const PIXEL = {small: 3, medium: 4, large: 6}; // screen px per sprite pixel
 const STEP_MS = 42;
@@ -38,6 +41,7 @@ const LOOK_SECONDS = 5 * 60;
 const EVENT_SECONDS = 60;
 const AGENDA_WAIT = 20; // after login, while calendars load
 const TASKS_EVERY = 5 * 60;
+const SYNC_SOON = 3; // after you change a note
 const PLAY_SECONDS = 20;
 const PET_TRAVEL = 250; // px of stroking that counts as petting
 const DRAG_START = 8;
@@ -123,6 +127,8 @@ export default class PetCat extends Extension {
         this._events = new Events();
         this._tasks = [];
         this._tasksAt = 0;
+        this._google = new GoogleTasks();
+        this._syncing = false;
         this._agendaAt = clock() + AGENDA_WAIT;
 
         // Kept at 1x1 with its children overflowing: GNOME's drag and drop also
@@ -182,7 +188,15 @@ export default class PetCat extends Extension {
             'changed::shown', () => this._toggled(),
             'changed::focus-minutes', () => this._setLengths(),
             'changed::break-minutes', () => this._setLengths(),
-            'changed::care-reminders', () => this._setLengths(), this);
+            'changed::care-reminders', () => this._setLengths(),
+            'changed::name', () => this._named(),
+            'changed::sync-tasks', () => {
+                this._tasksAt = 0;
+            },
+            'changed::items', () => {
+                if (this._settings.get_boolean('sync-tasks'))
+                    this._tasksAt = Math.min(this._tasksAt, clock() + SYNC_SOON);
+            }, this);
         this._setLengths();
         this._addPanelButton();
         this._layout();
@@ -230,102 +244,34 @@ export default class PetCat extends Extension {
             style_class: 'system-status-icon',
         }));
         const {menu} = this._button;
-        const heading = text => menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem(text));
-        menu.addMenuItem(this._switch('Show cat', 'shown'));
-
-        heading('Looks');
-        const nameItem = this._entry('Type a name, then Enter', this._settings.get_string('name'), 20, {
-            changed: text => this._settings.set_string('name', text),
-            enter: () => {
-                menu.close();
-                const name = this._settings.get_string('name');
-                if (!name)
-                    return;
-                this._tell(`${name}? I love it! That is me now.`, 6);
-                this._hearts();
-                this._second();
-            },
-        });
-        nameItem.insert_child_at_index(
-            new St.Label({text: 'Name', y_align: Clutter.ActorAlign.CENTER}), 1);
-        menu.addMenuItem(nameItem);
-        menu.addMenuItem(this._choice('Colour', 'colour', {
-            White: 'white', Black: 'black', Grey: 'grey', Orange: 'orange',
-        }));
-        menu.addMenuItem(this._choice('Size', 'size', {
-            Small: 'small', Medium: 'medium', Large: 'large',
-        }));
-
-        heading('Timer');
-        menu.addMenuItem(this._choice('Focus length', 'focus-minutes', {
-            '15 min': 15, '25 min': 25, '45 min': 45, '60 min': 60,
-        }));
-        menu.addMenuItem(this._choice('Break length', 'break-minutes', {
-            '5 min': 5, '10 min': 10, '15 min': 15,
-        }));
-        menu.addMenuItem(this._switch('Show milliseconds', 'milliseconds'));
-        menu.addMenuItem(this._switch('Follow me during breaks', 'follow-in-breaks'));
-
-        heading('Focus guard');
-        menu.addMenuItem(this._switch('Cover distracting sites', 'guard'));
-        const sites = this._entry('Instagram, TikTok', this._settings.get_string('guard-sites'), 300, {
-            changed: text => this._settings.set_string('guard-sites', text),
-            enter: () => menu.close(),
-        });
-        sites.insert_child_at_index(
-            new St.Label({text: 'Sites', y_align: Clutter.ActorAlign.CENTER}), 1);
-        menu.addMenuItem(sites);
-
-        heading('Company');
-        menu.addMenuItem(this._switch('Follow and tap my mouse', 'follow-mouse'));
-        menu.addMenuItem(this._switch('Calendar events and tasks', 'calendar'));
-        menu.addMenuItem(this._choice('Remind me before events', 'event-minutes', {
-            '5 min': 5, '10 min': 10, '15 min': 15, '30 min': 30, '1 hour': 60,
-        }));
-        menu.addMenuItem(this._switch('Water, eyes and bedtime', 'care-reminders'));
-        menu.addMenuItem(this._switch('Battery, RAM and storage', 'laptop-warnings'));
-        menu.addMenuItem(this._switch('Dance to music', 'dance'));
+        const shown = new PopupMenu.PopupSwitchMenuItem('Show cat', this._settings.get_boolean('shown'));
+        shown.connect('toggled', (_item, on) => this._settings.set_boolean('shown', on));
+        this._settings.connectObject('changed::shown',
+            () => shown.setToggleState(this._settings.get_boolean('shown')), shown);
+        menu.addMenuItem(shown);
+        menu.addAction('Notes and settings', () => this.openPreferences());
         Main.panel.addToStatusArea(this.uuid, this._button);
     }
 
-    _switch(label, key) {
-        const item = new PopupMenu.PopupSwitchMenuItem(label, this._settings.get_boolean(key));
-        item.connect('toggled', (_item, on) => this._settings.set_boolean(key, on));
-        this._settings.connectObject(`changed::${key}`,
-            () => item.setToggleState(this._settings.get_boolean(key)), item);
-        return item;
+    _named() {
+        const name = this._settings.get_string('name');
+        if (!name)
+            return;
+        this._tell(`${name}? I love it! That is me now.`, 6);
+        this._hearts();
+        this._second();
     }
 
-    // options maps menu labels to setting values.
-    _choice(label, key, options) {
-        const sub = new PopupMenu.PopupSubMenuMenuItem(label);
-        const type = this._settings.get_value(key).get_type_string();
-        const items = Object.entries(options).map(([name, value]) => [value,
-            sub.menu.addAction(name, () =>
-                this._settings.set_value(key, new GLib.Variant(type, value)))]);
-        const mark = () => {
-            const current = this._settings.get_value(key).deepUnpack();
-            items.forEach(([value, item]) => item.setOrnament(
-                value === current ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE));
-        };
-        this._settings.connectObject(`changed::${key}`, mark, sub);
-        mark();
-        return sub;
-    }
-
-    _entry(hint, text, length, {changed, enter}) {
+    _entry(hint, length, enter) {
         const item = new PopupMenu.PopupBaseMenuItem({activate: false, can_focus: false});
         const entry = new St.Entry({
             style_class: 'pet-cat-entry',
             hint_text: hint,
             accessible_name: hint,
-            text,
             can_focus: true,
             x_expand: true,
         });
         entry.clutter_text.max_length = length;
-        if (changed)
-            entry.clutter_text.connect('text-changed', () => changed(entry.text.trim()));
         entry.clutter_text.connect('activate', () => enter(entry));
         item.add_child(entry);
         return item;
@@ -690,15 +636,9 @@ export default class PetCat extends Extension {
     }
 
     _checkAgenda(now) {
+        this._checkTasks(now);
         if (!this._settings.get_boolean('calendar'))
             return;
-        if (now >= this._tasksAt) {
-            this._tasksAt = now + TASKS_EVERY;
-            fetchTasks().then(tasks => {
-                this._tasks = tasks;
-            }, e => console.warn(`Pet Cat could not read tasks: ${e.message}`));
-        }
-
         const events = this._calendar(now);
         const lead = this._settings.get_int('event-minutes') * 60;
         for (const {id, date, summary} of startingWithin(events, now, lead)) {
@@ -724,6 +664,43 @@ export default class PetCat extends Extension {
             told.day = today;
             this._notices.push(day);
         }
+    }
+
+    _checkTasks(now) {
+        const sync = this._settings.get_boolean('sync-tasks');
+        if (this._syncing || now < this._tasksAt || !(sync || this._settings.get_boolean('calendar')))
+            return;
+        this._tasksAt = now + TASKS_EVERY;
+        this._syncing = true;
+        this._readTasks(this._settings).catch(
+            e => console.warn(`Pet Cat could not reach Google Tasks: ${e.message}`)).finally(() => {
+            this._syncing = false;
+        });
+    }
+
+    async _readTasks(settings) {
+        const found = await this._google.fetch();
+        // The cat may have been switched off, or off and on again, while waiting.
+        const open = () => this._settings === settings;
+        if (!found || !open())
+            return;
+        this._tasks = found.map(({raw}) => raw);
+        if (!settings.get_boolean('sync-tasks'))
+            return;
+        await syncNotes(this._google, found, {
+            get open() {
+                return open();
+            },
+            get: () => ({
+                notes: loadNotes(settings),
+                synced: settings.get_value('synced').deepUnpack(),
+            }),
+            set: ({notes, synced}) => {
+                settings.set_value('synced', new GLib.Variant('a{s(sbs)}', synced));
+                if (notes && JSON.stringify(notes) !== JSON.stringify(loadNotes(settings)))
+                    saveNotes(settings, notes);
+            },
+        }, clock());
     }
 
     _startFocus(now) {
@@ -778,26 +755,15 @@ export default class PetCat extends Extension {
     _seeReminders(now) {
         const due = this._dueTodos(now);
         if (due.length) {
-            this._todos = this._todos.map(([text, done, at]) =>
-                [text, done, !done && at > 0 && at <= now ? -at : at]);
+            this._todos = this._todos.map(([text, done, at, id]) =>
+                [text, done, !done && at > 0 && at <= now ? -at : at, id]);
         }
         this._ring = null;
         return due.map(([text, , at]) => [text, -at]);
     }
 
     _when(due) {
-        const date = new Date(due * 1000);
-        const time = date.toLocaleTimeString([], {
-            hour: 'numeric', minute: '2-digit',
-            hour12: this._desktop.get_string('clock-format') === '12h',
-        });
-        const midnight = d => new Date(d).setHours(0, 0, 0, 0);
-        const days = Math.round((midnight(date) - midnight(Date.now())) / 86400000);
-        if (days === 0)
-            return time;
-        if (days === 1)
-            return `Tomorrow ${time}`;
-        return `${date.toLocaleDateString([], {day: 'numeric', month: 'short'})} ${time}`;
+        return when(due, this._desktop.get_string('clock-format') === '12h');
     }
 
     // A short dance when music starts, then again every minute while it plays.
@@ -993,24 +959,23 @@ export default class PetCat extends Extension {
         this._millisId = 0;
     }
 
-    // To-do list: [text, done, due] entries. The first open one is the current task.
+    // To-do list: [text, done, due, id] entries. The first open one is the current task.
     // due is explained in the settings schema.
 
     get _todos() {
-        return this._settings.get_value('notes').deepUnpack()
-            .map(([text, done, due]) => [text, done, Number(due)]);
+        return loadNotes(this._settings);
     }
 
     set _todos(list) {
-        this._settings.set_value('notes', new GLib.Variant('a(sbx)', list));
+        saveNotes(this._settings, list);
     }
 
     _moveOldTodos() {
-        const old = this._settings.get_value('todos').deepUnpack();
+        const old = this._settings.get_value('notes').deepUnpack();
         if (!old.length)
             return;
-        this._todos = [...this._todos, ...old.map(([text, done]) => [text, done, 0])];
-        this._settings.reset('todos');
+        this._todos = [...this._todos, ...old.map(([text, done, due]) => [text, done, Number(due), ''])];
+        this._settings.reset('notes');
     }
 
     _openTodos() {
@@ -1020,16 +985,14 @@ export default class PetCat extends Extension {
     _todoMenu() {
         const sub = new PopupMenu.PopupSubMenuMenuItem('', true);
         sub.icon.icon_name = 'view-list-symbolic';
-        sub.menu.addMenuItem(this._entry('Call mom 3pm, then Enter', '', 120, {
-            enter: entry => {
-                const text = entry.text.trim();
-                if (!text)
-                    return;
-                const todo = parseReminder(text, clock());
-                this._todos = [...this._todos, [todo.text, false, todo.due]];
-                entry.text = '';
-                fill();
-            },
+        sub.menu.addMenuItem(this._entry('Call mom 3pm, then Enter', 120, entry => {
+            const text = entry.text.trim();
+            if (!text)
+                return;
+            const todo = parseReminder(text, clock());
+            this._todos = [...this._todos, [todo.text, false, todo.due, '']];
+            entry.text = '';
+            fill();
         }));
         const rows = new PopupMenu.PopupMenuSection();
         sub.menu.addMenuItem(rows);
@@ -1055,7 +1018,7 @@ export default class PetCat extends Extension {
     // The box ticks a to-do off; the text makes it the current task.
     // Overriding activate() keeps the menu open.
     _todoRow(list, i, fill) {
-        const [text, done, due] = list[i];
+        const [text, done, due, id] = list[i];
         // Without hover: false, a row sliding under the mouse takes focus from the entry.
         const row = new PopupMenu.PopupBaseMenuItem({hover: false});
         row.add_style_class_name('pet-cat-row');
@@ -1067,7 +1030,7 @@ export default class PetCat extends Extension {
             child: new St.Icon({icon_name: 'object-select-symbolic', opacity: done ? 255 : 0}),
         });
         check.connect('clicked', () => {
-            this._todos = list.map((todo, j) => j === i ? [text, !done, due] : todo);
+            this._todos = list.map((todo, j) => j === i ? [text, !done, due, id] : todo);
             if (!done) {
                 this._hearts();
                 this._hop();
@@ -1349,13 +1312,13 @@ export default class PetCat extends Extension {
         if (seen.length) {
             const what = seen.length === 1 ? shorten(seen[0][0], 30) : `${seen.length} reminders`;
             add(`Done: ${what}`, 'object-select-symbolic', now => {
-                update(([text, , due]) => [text, true, due]);
+                update(([text, , due, id]) => [text, true, due, id]);
                 this._hearts();
                 this._hop();
                 this._tell(pick(CHEERS), 5, now);
             });
             add('Remind me again in 10 min', 'alarm-symbolic', now =>
-                update(([text, done]) => [text, done, Math.floor(now) + SNOOZE]));
+                update(([text, done, , id]) => [text, done, Math.floor(now) + SNOOZE, id]));
             divide();
         }
 

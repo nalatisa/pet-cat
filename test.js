@@ -3,6 +3,7 @@ import {daySummary, dueTasks, startingWithin} from './agenda.js';
 import {Alarm, CARE_EVERY, partOfDay, Brain, FOCUS, BREAK, LONG_BREAK, BREATHE, NUDGE_AFTER, NUDGE_AGAIN} from './brain.js';
 import {blockedSite, isBrowser} from './guard.js';
 import {parseReminder} from './reminders.js';
+import {dateOf, merge, readTask, writeTask} from './sync.js';
 import {HEIGHT, SPRITES, WIDTH} from './sprites.js';
 
 function eq(got, want, what) {
@@ -208,5 +209,48 @@ eq(dueTasks([
     'SUMMARY:tomorrow\nDUE;VALUE=DATE:20261228',
     'SUMMARY:some day',
 ], noon).join('|'), 'pay rent, and a very long line|late', 'due tasks');
+
+// Syncing. Each case: the cat's notes, the last agreement, Google's tasks, then
+// the cat's new notes and what is sent to Google.
+const T = (text, done = false, date = '') => ({text, done, date, raw: ''});
+const nine = new Date(2026, 11, 28, 9) / 1000, three = new Date(2026, 11, 28, 15) / 1000;
+for (const [what, notes, synced, tasks, wantNotes, wantSent] of [
+    ['new in Google', [], {}, {'L a': T('a', false, '20261228')}, [['a', false, nine, 'L a']], ''],
+    ['finished in Google before', [], {}, {'L a': T('a', true)}, [], ''],
+    ['new here', [['a', false, 0, '']], {}, {'L b': T('b')},
+        [['a', false, 0, ''], ['b', false, 0, 'L b']], ''],
+    ['same text on both sides', [['a', false, three, '']], {}, {'L a': T('a', false, '20261228')},
+        [['a', false, three, 'L a']], ''],
+    ['ticked here', [['a', true, 0, 'L a']], {'L a': ['a', false, '']}, {'L a': T('a')},
+        [['a', true, 0, 'L a']], 'L a:a:true:'],
+    ['ticked in Google', [['a', false, 0, 'L a']], {'L a': ['a', false, '']}, {'L a': T('a', true)},
+        [['a', true, 0, 'L a']], ''],
+    ['renamed in Google, time kept', [['a', false, three, 'L a']], {'L a': ['a', false, '20261228']},
+        {'L a': T('b', false, '20261228')}, [['b', false, three, 'L a']], ''],
+    ['moved to another day in Google', [['a', false, noon + 60, 'L a']], {'L a': ['a', false, '20261227']},
+        {'L a': T('a', false, '20261228')}, [['a', false, nine, 'L a']], ''],
+    ['changed on both sides', [['mine', false, 0, 'L a']], {'L a': ['a', false, '']}, {'L a': T('theirs')},
+        [['mine', false, 0, 'L a']], 'L a:mine:false:'],
+    ['deleted here', [], {'L a': ['a', false, '']}, {'L a': T('a')}, [], 'L a:a:true:'],
+    ['deleted in Google', [['a', false, 0, 'L a']], {'L a': ['a', false, '']}, {'L b': T('b', true)},
+        [['a', true, 0, '']], ''],
+    ['Google looks empty', [['a', false, 0, 'L a']], {'L a': ['a', false, '']}, {},
+        [['a', false, 0, 'L a']], ''],
+    ['today, but 9:00 is over', [], {}, {'L a': T('a', false, '20261227')}, [['a', false, 0, 'L a']], ''],
+]) {
+    const {list, agreed, updates} = merge(notes, synced, tasks, noon);
+    eq(JSON.stringify(list), JSON.stringify(wantNotes), what);
+    eq(updates.map(u => `${u.id}:${u.text}:${u.done}:${u.date}`).join(), wantSent, `${what}, sent`);
+    if (!updates.length) {
+        const again = merge(list, agreed, tasks, noon);
+        eq(JSON.stringify([again.list, again.updates]), JSON.stringify([list, []]), `${what}, twice`);
+    }
+}
+eq(dateOf(three), '20261228', 'date');
+const raw = 'BEGIN:VTODO\r\nUID:1\r\nSUMMARY:old\r\nDESCRIPTION:keep me\r\nDUE;VALUE=DATE:20260101\r\nEND:VTODO\r\n';
+const written = writeTask({text: 'a, b; c', done: true, date: '20261228'}, raw);
+const back = readTask(written);
+eq([back.text, back.done, back.date].join('|'), 'a, b; c|true|20261228', 'write and read');
+eq(written.includes('DESCRIPTION:keep me'), true, 'other details stay');
 
 print('ok');
