@@ -1,24 +1,30 @@
 // Finds a time in a to-do. Returns {text, due}: the text without the time, and
 // the due moment in seconds since 1970, or 0 when there is no time in it.
 //
-// Understands: 3pm, 3:30 pm, 15:00, at 3, tomorrow 9am, in 20 min, in 2 hours.
+// Understands: 3pm, 3:30 pm, 15:00, at 3, tomorrow 9am, in 20 min, in 2 hours,
+// 15 minutes, 15 menit lagi, 15 minutes before meeting 3pm.
 
-const IN = /\bin (\d{1,3}) ?(m|mins?|minutes?|h|hrs?|hours?)\b/i;
+const LATER = '(?: (?:lagi|again|later|from now)\\b)?';
+const IN = new RegExp(`\\b(?:in|after|dalam) (\\d{1,3}) ?(m|mins?|minutes?|menit|h|hrs?|hours?|jam)\\b${LATER}`, 'i');
+const BEFORE = /\b(\d{1,3}) ?(mins?|minutes?|menit|hrs?|hours?|jam) (?:before|sebelum)\b/i;
+// Used only when there is no clock time, so "30 min run at 5pm" means 5pm.
+const BARE = new RegExp(`\\b(\\d{1,3}) ?(mins?|minutes?|menit|hrs?|hours?|jam)\\b${LATER}`, 'i');
+const ASK = /^\s*(?:please )?remind me(?:\s+again)?(?:\s+to\b|\s+about\b)?/i;
 const AT = /(?:\bat )?\b(\d{1,2})(?::([0-5]\d))? ?(am|pm)\b|(?:\bat )?\b(\d{1,2}):([0-5]\d)\b|\bat (\d{1,2})(?=$|[.,!]| today\b| tomorrow\b)/i;
 const DAY = /\b(today|tomorrow)\b/i;
 
 export function parseReminder(input, now) {
     const plain = {text: input, due: 0};
     const clean = (...parts) => parts.reduce((text, part) => text.replace(part, ' '), input)
-        .replace(/\s+/g, ' ').replace(/^[\s,.]+|[\s,]+$/g, '') || 'Reminder';
+        .replace(ASK, '').replace(/\s+/g, ' ').replace(/^[\s,.]+|[\s,]+$/g, '') || 'Reminder';
 
-    const wait = input.match(IN);
-    if (wait) {
-        const seconds = Number(wait[1]) * (/^h/i.test(wait[2]) ? 3600 : 60);
-        return {text: clean(wait[0]), due: Math.floor(now) + seconds};
-    }
+    const length = ([, n, unit]) => Number(n) * (/^[hj]/i.test(unit) ? 3600 : 60);
 
+    const before = input.match(BEFORE);
     const time = input.match(AT);
+    const wait = input.match(IN) ?? (time || before ? null : input.match(BARE));
+    if (wait)
+        return {text: clean(wait[0]), due: Math.floor(now) + length(wait)};
     if (!time)
         return plain;
     const digits = time[1] ?? time[4] ?? time[6];
@@ -55,5 +61,8 @@ export function parseReminder(input, now) {
             return plain;
         due = at(hour, 1);
     }
-    return {text: clean(time[0], ...day ? [day] : []), due};
+    // Too late for "15 minutes before"? Then remind at once.
+    if (before)
+        due = Math.max(Math.floor(now), due - length(before));
+    return {text: clean(time[0], ...day ? [day] : [], ...before ? [before[0]] : []), due};
 }

@@ -142,6 +142,17 @@ for (const [input, want] of [
     ['meet at 3 places', 'meet at 3 places|-'],
     ['room 25:00', 'room 25:00|-'],
     ['fix 13pm bug', 'fix 13pm bug|-'],
+    ['remind me 15 minutes', 'Reminder|27 13:25'],
+    ['remind me 10 minutes again okay to play chess', 'okay to play chess|27 13:20'],
+    ['remind me 15 minutes to play chess', 'play chess|27 13:25'],
+    ['remind me to eat 15 min', 'eat|27 13:25'],
+    ['call mom 15 menit lagi', 'call mom|27 13:25'],
+    ['drink water after 1 hour', 'drink water|27 14:10'],
+    ['remind me 15 minutes before meeting 3pm', 'meeting|27 14:45'],
+    ['15 minutes before meeting 13:20', 'meeting|27 13:10'],
+    ['15 minutes before lunch', '15 minutes before lunch|-'],
+    ['30 min run at 5pm', '30 min run|27 17:00'],
+    ['buy 15 mineral waters', 'buy 15 mineral waters|-'],
 ])
     eq(parsed(input), want, input);
 
