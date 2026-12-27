@@ -8,20 +8,32 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import {getPointerWatcher} from 'resource:///org/gnome/shell/ui/pointerWatcher.js';
 
 import {Alarm, Brain, partOfDay} from './brain.js';
 import {TimerCard} from './card.js';
+import {Cover, closeTab} from './cover.js';
+import {blockedSite, isBrowser} from './guard.js';
 import {Laptop, hungriestApp} from './laptop.js';
 import {parseReminder} from './reminders.js';
-import {FISH_HEIGHT, FISH_WIDTH, HEIGHT, WIDTH, paint, paintFish} from './sprites.js';
+import {FISH_HEIGHT, FISH_WIDTH, HEIGHT, WIDTH, furAndOutline, paint, paintFish} from './sprites.js';
 
 const PIXEL = {small: 3, medium: 4, large: 6}; // screen px per sprite pixel
-const STEP_MS = 125;
-const STROLL = 6; // px per step
-const TROT = 18;
+const STEP_MS = 42;
+const LEG_STEPS = 3; // moves per change of legs
+const STROLL = 2; // px per step
+const TROT = 6;
 const MOUSE_GAP = 60;
 const MOUSE_FAR = 220;
-const RUN = 32;
+const RUN = 11;
+const DASH = 24;
+const PAW = 13; // sprite row of the tapping paw
+const TAP_MS = 150;
+const TAPS = ['tapUp', 'tapDown', 'tapUp', 'tapDown', 'tapDown', 'tapDown', 'tapDown', 'tapDown'];
+const TAP_SECONDS = 8;
+const TAP_REACH = 24; // the mouse may move this far before the cat gets up
+const FOLLOW_SECONDS = 60; // of a still mouse, then the cat wanders off
+const LOOK_SECONDS = 5 * 60;
 const PLAY_SECONDS = 20;
 const PET_TRAVEL = 250; // px of stroking that counts as petting
 const DRAG_START = 8;
@@ -95,6 +107,12 @@ export default class PetCat extends Extension {
         this._danceAt = 0;
         this._laptop = new Laptop();
         this._ring = null;
+        this._legs = 0;
+        this._tapId = 0;
+        this._tapUntil = 0;
+        this._mouseAt = 0;
+        this._allowUntil = 0;
+        this._caught = null;
 
         // Kept at 1x1 with its children overflowing: GNOME's drag and drop also
         // hits non-reactive actors, so a full-screen layer would swallow every drop.
@@ -124,6 +142,17 @@ export default class PetCat extends Extension {
         this._world.add_child(this._bubble);
         this._card = new TimerCard(this.path);
         this._world.add_child(this._card.actor);
+        this._cover = new Cover(this._world, {
+            close: () => {
+                // Only if the page is still in front; Ctrl+W must not reach anything else.
+                if (this._distraction(clock()))
+                    closeTab();
+            },
+            allow: () => {
+                this._allowUntil = clock() + LOOK_SECONDS;
+                this._second();
+            },
+        });
 
         this._menu = new PopupMenu.PopupMenu(this._cat, 0.5, St.Side.BOTTOM);
         this._menu.actor.hide();
@@ -152,10 +181,14 @@ export default class PetCat extends Extension {
             this._second();
             return GLib.SOURCE_CONTINUE;
         });
+        this._watch = getPointerWatcher().addWatch(100, () => this._mouseMoved());
         this._second();
     }
 
     disable() {
+        this._watch.remove();
+        this._watch = null;
+        this._stopTapping();
         GLib.source_remove(this._tickId);
         this._tickId = 0;
         this._halt();
@@ -174,7 +207,7 @@ export default class PetCat extends Extension {
         this._menu = null;
         this._menus = null;
         this._world.destroy();
-        this._world = this._cat = this._area = this._bubble = this._card = this._laptop = null;
+        this._world = this._cat = this._area = this._bubble = this._card = this._cover = this._laptop = null;
     }
 
     // Top bar icon
@@ -222,7 +255,18 @@ export default class PetCat extends Extension {
         menu.addMenuItem(this._switch('Show milliseconds', 'milliseconds'));
         menu.addMenuItem(this._switch('Follow me during breaks', 'follow-in-breaks'));
 
+        heading('Focus guard');
+        menu.addMenuItem(this._switch('Cover distracting sites', 'guard'));
+        const sites = this._entry('Instagram, TikTok', this._settings.get_string('guard-sites'), 300, {
+            changed: text => this._settings.set_string('guard-sites', text),
+            enter: () => menu.close(),
+        });
+        sites.insert_child_at_index(
+            new St.Label({text: 'Sites', y_align: Clutter.ActorAlign.CENTER}), 1);
+        menu.addMenuItem(sites);
+
         heading('Company');
+        menu.addMenuItem(this._switch('Follow and tap my mouse', 'follow-mouse'));
         menu.addMenuItem(this._switch('Water, eyes and bedtime', 'care-reminders'));
         menu.addMenuItem(this._switch('Battery, RAM and storage', 'laptop-warnings'));
         menu.addMenuItem(this._switch('Dance to music', 'dance'));
@@ -348,14 +392,15 @@ export default class PetCat extends Extension {
 
     // Movement
 
-    _goTo({x, y}, speed = TROT) {
+    _goTo({x, y}, speed = TROT, follow = false) {
         if (!St.Settings.get().enable_animations)
             return;
         x = clamp(x, this._left, this._right);
         y = clamp(y, this._top, this._floor);
         if (Math.hypot(x - this._cat.x, y - this._cat.y) < 2)
             return;
-        this._target = {x, y, speed};
+        this._stopTapping();
+        this._target = {x, y, speed, follow};
         this._stepId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, STEP_MS, () => this._step());
     }
 
@@ -366,7 +411,16 @@ export default class PetCat extends Extension {
             this._draw('sit');
             return GLib.SOURCE_REMOVE;
         }
-        const {x, y, speed} = this._target;
+        if (this._target.follow) {
+            if (!this._canFollow()) {
+                this._target = null;
+                return GLib.SOURCE_CONTINUE; // the next step ends the walk
+            }
+            const spot = this._inReach();
+            const away = Math.hypot(spot.x - this._cat.x, spot.y - this._cat.y);
+            this._target = {...spot, follow: true, speed: clamp(away * 0.12, TROT, DASH)};
+        }
+        const {x, y, speed, follow} = this._target;
         const dx = x - this._cat.x, dy = y - this._cat.y;
         const far = Math.hypot(dx, dy);
         if (Math.abs(dx) > 1)
@@ -374,10 +428,16 @@ export default class PetCat extends Extension {
         if (far <= speed) {
             this._place(this._target);
             this._target = null;
+            if (follow) {
+                this._stepId = 0;
+                this._tap();
+                return GLib.SOURCE_REMOVE;
+            }
         } else {
             this._place({x: this._cat.x + dx / far * speed, y: this._cat.y + dy / far * speed});
         }
-        this._draw(this._pose === 'walk1' ? 'walk2' : 'walk1');
+        this._legs = (this._legs + 1) % (2 * LEG_STEPS);
+        this._draw(this._legs < LEG_STEPS ? 'walk1' : 'walk2');
         return GLib.SOURCE_CONTINUE;
     }
 
@@ -408,6 +468,57 @@ export default class PetCat extends Extension {
         return {x, y: p.y - this._h / 2};
     }
 
+    // Following the mouse, and tapping it once it stops.
+
+    _canFollow() {
+        return this._settings.get_boolean('follow-mouse') && brain.mode === 'free' &&
+            this._cat.visible && !this._cat.hover && !this._held && !this._holdId &&
+            !this._game && !this._ring && !this._menu.isOpen && clock() >= this._petUntil &&
+            St.Settings.get().enable_animations;
+    }
+
+    // Where the front paw touches the mouse.
+    _inReach() {
+        const p = this._pointer();
+        const {x, y} = {...this._beside(p, 4), y: p.y - PAW * this._px};
+        return {x: clamp(x, this._left, this._right), y: clamp(y, this._top, this._floor)};
+    }
+
+    _mouseMoved() {
+        this._mouseAt = clock();
+        if (!this._canFollow())
+            return;
+        this._napping = false;
+        if (this._target?.follow)
+            return;
+        const {x, y} = this._inReach();
+        if (Math.hypot(x - this._cat.x, y - this._cat.y) > TAP_REACH)
+            this._goTo({x, y}, TROT, true);
+        else if (!this._stepId)
+            this._tap();
+    }
+
+    _tap() {
+        this._tapUntil = clock() + TAP_SECONDS;
+        let beat = 0;
+        this._tapId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, TAP_MS, () => {
+            if (!this._canFollow() || clock() >= this._tapUntil) {
+                this._tapId = 0;
+                this._draw('sit');
+                return GLib.SOURCE_REMOVE;
+            }
+            this._flip = this._cat.x + this._w / 2 > this._pointer().x;
+            this._draw(TAPS[beat++ % TAPS.length]);
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopTapping() {
+        if (this._tapId)
+            GLib.source_remove(this._tapId);
+        this._tapId = 0;
+    }
+
     _draw(pose) {
         if (pose === this._pose && this._flip === this._drawnFlip)
             return;
@@ -417,7 +528,7 @@ export default class PetCat extends Extension {
     }
 
     _rest(asleep) {
-        if (this._stepId)
+        if (this._stepId || this._tapId)
             return;
         const still = !St.Settings.get().enable_animations;
         if (clock() < this._petUntil && !asleep)
@@ -447,8 +558,11 @@ export default class PetCat extends Extension {
             this._endGame();
             this._showBubble('');
             this._showCard(false);
+            this._cover.hide();
+            this._caught = null;
             return;
         }
+        this._guard(now);
 
         const entered = this._mode !== brain.mode;
         this._mode = brain.mode;
@@ -624,7 +738,7 @@ export default class PetCat extends Extension {
             return false;
         }
         const free = brain.mode !== 'focus' && brain.mode !== 'breathe' && !this._game &&
-            !this._held && !this._stepId && !this._menu.isOpen;
+            !this._held && !this._stepId && !this._tapId && !this._menu.isOpen;
         if (!free || !St.Settings.get().enable_animations)
             return false;
         if (now >= this._danceAt) {
@@ -654,9 +768,48 @@ export default class PetCat extends Extension {
         });
     }
 
-    _focus() {
+    _focus(now) {
         this._goTo(this._corner());
-        this._rest(true);
+        this._rest(!this._caught);
+        return this._caught && now < this._caught.at + 4 ? 'Hey! We are studying.' : '';
+    }
+
+    // Focus guard
+
+    // The distracting page in front of you, or null.
+    _distraction(now) {
+        if (brain.mode !== 'focus' || brain.pausedLeft !== null || now < this._allowUntil ||
+            !this._settings.get_boolean('guard'))
+            return null;
+        const win = global.display.focus_window;
+        if (!win || !isBrowser(win.get_wm_class()))
+            return null;
+        const site = blockedSite(win.get_title(), this._settings.get_string('guard-sites'));
+        return site && {site, win};
+    }
+
+    _guard(now) {
+        // An open menu takes the focus away from the window.
+        if (this._menu.isOpen || this._button.menu.isOpen)
+            return;
+        const found = this._distraction(now);
+        if (!found) {
+            this._cover.hide();
+            this._caught = null;
+            return;
+        }
+        const {scale_factor: scale} = St.ThemeContext.get_for_stage(global.stage);
+        this._cover.show(found.site, brain.left(now), found.win.get_frame_rect(), scale);
+        if (this._caught)
+            return;
+        this._caught = {at: now};
+        if (!St.Settings.get().enable_animations)
+            return;
+        const p = this._pointer();
+        this._flip = p.x < this._cat.x + this._w / 2;
+        this._cover.reach(
+            {x: this._cat.x + this._w / 2, y: this._cat.y + this._h * 0.65}, p, 5 * this._px,
+            furAndOutline(this._settings.get_string('colour')));
     }
 
     _break(now, idle, entered) {
@@ -708,6 +861,10 @@ export default class PetCat extends Extension {
 
     _free(now) {
         this._rest(this._napping);
+        if (this._canFollow() && now < this._mouseAt + FOLLOW_SECONDS) {
+            this._restlessAt = this._mouseAt + FOLLOW_SECONDS;
+            return;
+        }
         if (this._stepId || now < this._restlessAt)
             return;
         this._restlessAt = now + 15 + Math.random() * 30;

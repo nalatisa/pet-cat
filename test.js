@@ -1,6 +1,8 @@
 // Run with: gjs -m test.js
 import {Alarm, CARE_EVERY, partOfDay, Brain, FOCUS, BREAK, LONG_BREAK, BREATHE, NUDGE_AFTER, NUDGE_AGAIN} from './brain.js';
+import {blockedSite, isBrowser} from './guard.js';
 import {parseReminder} from './reminders.js';
+import {HEIGHT, SPRITES, WIDTH} from './sprites.js';
 
 function eq(got, want, what) {
     if (got !== want)
@@ -141,5 +143,32 @@ for (const [input, want] of [
     ['fix 13pm bug', 'fix 13pm bug|-'],
 ])
     eq(parsed(input), want, input);
+
+const sites = 'Instagram, TikTok, X, Reddit, ';
+for (const [title, want] of [
+    ['Instagram - Brave', 'Instagram'],
+    ['(3) Instagram - Brave', 'Instagram'],
+    ['Biscuit (@biscuit) • Instagram photos and videos - Brave', 'Instagram'],
+    ['TikTok - Make Your Day — Mozilla Firefox', 'TikTok'],
+    ['Home / X - Brave', 'X'],
+    ['funny cat : r/cats - Brave', 'Reddit'],
+    ['PSY110 Lecture 6 — Sleep - Brave', null],
+    ['How Instagram works - Brave', null],
+    ['X-ray basics - Brave', null],
+    ['Instagrammer - Brave', null],
+    ['', null],
+    [null, null],
+])
+    eq(blockedSite(title, sites), want, `site in ${title}`);
+eq(blockedSite('Instagram - Brave', ''), null, 'empty site list');
+eq(['brave-browser', 'org.mozilla.firefox', 'code', null].map(isBrowser).join(),
+    'true,true,false,false', 'browsers');
+
+for (const [name, grid] of Object.entries(SPRITES)) {
+    const rows = grid.split('\n').slice(1);
+    eq(rows.length, HEIGHT, `${name} height`);
+    if (name.startsWith('tap'))
+        rows.forEach((row, y) => eq(row.length, WIDTH, `${name} row ${y}`));
+}
 
 print('ok');

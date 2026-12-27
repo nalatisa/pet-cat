@@ -18,6 +18,12 @@
     <key name="care-reminders" type="b"><default>true</default></key>
     <key name="laptop-warnings" type="b"><default>true</default></key>
     <key name="dance" type="b"><default>true</default></key>
+    <key name="follow-mouse" type="b"><default>true</default></key>
+    <key name="guard" type="b"><default>true</default></key>
+    <key name="guard-sites" type="s">
+      <summary>Pages covered during focus, by name, separated by commas</summary>
+      <default>"Instagram, TikTok, Facebook, X, Reddit, Netflix"</default>
+    </key>
     <key name="todos" type="a(sb)">
       <summary>Old to-do list without times, moved into "notes" at startup</summary>
       <default>[]</default>
