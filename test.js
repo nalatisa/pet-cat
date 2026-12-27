@@ -1,0 +1,145 @@
+// Run with: gjs -m test.js
+import {Alarm, CARE_EVERY, partOfDay, Brain, FOCUS, BREAK, LONG_BREAK, BREATHE, NUDGE_AFTER, NUDGE_AGAIN} from './brain.js';
+import {parseReminder} from './reminders.js';
+
+function eq(got, want, what) {
+    if (got !== want)
+        throw new Error(`${what}: got ${got}, want ${want}`);
+}
+
+// Ticks once a second like the extension does; returns the events seen.
+function run(b, from, seconds, idle = 0) {
+    const events = [];
+    for (let t = from + 1; t <= from + seconds; t++) {
+        const e = b.tick(t, idle);
+        if (e)
+            events.push(e);
+    }
+    return events.join();
+}
+
+let b = new Brain(), t = 0;
+b.tick(0, 0);
+for (let round = 1; round <= 4; round++) {
+    b.start(t);
+    eq(run(b, t, FOCUS - 1), '', 'quiet during focus');
+    t += FOCUS - 1;
+    eq(run(b, t, 1), round === 4 ? 'longbreak' : 'break', `round ${round}`);
+    t += 1;
+    eq(b.pestering(t + 5, 0), false, 'grace at break start');
+    eq(b.pestering(t + 30, 0), true, 'pester when active');
+    eq(b.pestering(t + 30, 11), false, 'settle when idle');
+    const len = round === 4 ? BREAK * LONG_BREAK : BREAK;
+    eq(run(b, t, len), 'ready', 'break ends');
+    t += len;
+    eq(run(b, t, 60), '', 'waits for a click');
+    eq(b.mode, 'ready', 'still waiting');
+    t += 60;
+}
+
+b = new Brain();
+b.start(0);
+run(b, 0, 100);
+b.pause(100);
+eq(run(b, 100, FOCUS), '', 'paused timer does not fire');
+eq(b.left(9999), FOCUS - 100, 'paused time kept');
+b.resume(2000);
+eq(b.left(2000), FOCUS - 100, 'resume keeps time');
+b.skip(2000);
+eq(b.mode, 'break', 'skip focus');
+b.skip(2001);
+eq(b.mode, 'focus', 'skip break');
+
+b.burnedOut(3000);
+eq(b.mode, 'breathe', 'breathing');
+eq(b.breath(3003), 'in', 'in');
+eq(b.breath(3005), 'out', 'out');
+b._lastTick = 3000;
+eq(run(b, 3000, BREATHE), 'breathed', 'breathing ends');
+eq(b.mode, 'free', 'timer stopped');
+
+b = new Brain();
+b.tick(0, 0);
+eq(run(b, 0, NUDGE_AFTER + NUDGE_AGAIN), 'nudge,nudge', 'nudges');
+b = new Brain();
+b.tick(0, 0);
+run(b, 0, 5000);
+b.tick(5001, 301);
+eq(run(b, 5001, 5000), '', 'a pause resets the nudge');
+
+// Screen locked: no ticks until unlock.
+b = new Brain();
+b.tick(0, 0);
+b.start(0);
+eq(b.tick(FOCUS + 600, 0), 'ready', 'a long lock counts as the break');
+b.start(5000);
+b.tick(5000, 0);
+b.tick(5400, 0);
+eq(b.left(5400), FOCUS - 400, 'focus survives a lock');
+
+b = new Brain();
+b.focusLength = 600;
+b.breakLength = 120;
+b.tick(0, 0);
+b.start(0);
+eq(run(b, 0, 600), 'break', 'custom focus length');
+eq(b.left(600), 120, 'custom break length');
+
+b = new Brain();
+b.care = true;
+b.tick(0, 0);
+eq(run(b, 0, 2 * CARE_EVERY), 'eyes,water', 'care reminders take turns');
+b = new Brain();
+b.care = true;
+b.focusLength = 2 * CARE_EVERY;
+b.tick(0, 0);
+b.start(0);
+eq(run(b, 0, b.focusLength), 'break', 'no care reminders during focus');
+eq(run(b, b.focusLength, 59), '', 'break message is not talked over');
+eq(run(b, b.focusLength + 59, 1), 'eyes', 'care reminder waits for the break');
+
+b = new Brain();
+b.start(0);
+b.pause(100);
+b.resume(200);
+eq(b.length, FOCUS, 'progress bar keeps the full length');
+
+const ram = new Alarm(v => v >= 90, v => v < 80);
+eq([50, 91, 95, 85, 92, 70, 90].map(v => ram.check(v)).join(),
+    'false,true,false,false,false,false,true', 'alarm does not repeat');
+eq([4, 5, 11, 18, 22].map(partOfDay).join(), 'night,morning,afternoon,evening,night', 'day');
+
+// Reminders, seen from 13:10 on 27 December.
+const noon = new Date(2026, 11, 27, 13, 10).getTime() / 1000;
+const parsed = input => {
+    const {text, due} = parseReminder(input, noon);
+    const d = new Date(due * 1000);
+    const two = n => String(n).padStart(2, '0');
+    return due ? `${text}|${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}` : `${text}|-`;
+};
+for (const [input, want] of [
+    ['call the bank 3pm', 'call the bank|27 15:00'],
+    ['call the bank at 3:30 PM', 'call the bank|27 15:30'],
+    ['3pm call mom', 'call mom|27 15:00'],
+    ['standup 9am', 'standup|28 09:00'],
+    ['lunch at 12pm', 'lunch|28 12:00'],
+    ['sleep 12am', 'sleep|28 00:00'],
+    ['meeting 15:00', 'meeting|27 15:00'],
+    ['meeting at 3', 'meeting|27 15:00'],
+    ['meeting at 1', 'meeting|28 01:00'],
+    ['meeting 03:30', 'meeting|28 03:30'],
+    ['tomorrow call mom 9am', 'call mom|28 09:00'],
+    ['call mom at 3 tomorrow', 'call mom|28 15:00'],
+    ['gym tomorrow', 'gym tomorrow|-'],
+    ['report today 9am', 'report today 9am|-'],
+    ['stretch in 20 min', 'stretch|27 13:30'],
+    ['tea in 2 hours', 'tea|27 15:10'],
+    ['5pm', 'Reminder|27 17:00'],
+    ['buy 3 apples', 'buy 3 apples|-'],
+    ['meet at 3 places', 'meet at 3 places|-'],
+    ['room 25:00', 'room 25:00|-'],
+    ['fix 13pm bug', 'fix 13pm bug|-'],
+])
+    eq(parsed(input), want, input);
+
+print('ok');

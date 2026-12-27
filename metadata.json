@@ -1,0 +1,7 @@
+{
+  "uuid": "pet-cat@local",
+  "name": "Pet Cat",
+  "description": "A desktop cat that runs a pomodoro timer and looks after you.",
+  "settings-schema": "org.gnome.shell.extensions.pet-cat",
+  "shell-version": ["50"]
+}

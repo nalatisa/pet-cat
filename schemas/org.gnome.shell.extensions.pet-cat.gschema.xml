@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.pet-cat" path="/org/gnome/shell/extensions/pet-cat/">
+    <key name="shown" type="b"><default>true</default></key>
+    <key name="colour" type="s">
+      <choices><choice value="white"/><choice value="black"/><choice value="grey"/><choice value="orange"/></choices>
+      <default>"white"</default>
+    </key>
+    <key name="size" type="s">
+      <choices><choice value="small"/><choice value="medium"/><choice value="large"/></choices>
+      <default>"medium"</default>
+    </key>
+    <key name="follow-in-breaks" type="b"><default>true</default></key>
+    <key name="name" type="s"><default>""</default></key>
+    <key name="focus-minutes" type="i"><range min="1" max="180"/><default>25</default></key>
+    <key name="break-minutes" type="i"><range min="1" max="60"/><default>5</default></key>
+    <key name="milliseconds" type="b"><default>true</default></key>
+    <key name="care-reminders" type="b"><default>true</default></key>
+    <key name="laptop-warnings" type="b"><default>true</default></key>
+    <key name="dance" type="b"><default>true</default></key>
+    <key name="todos" type="a(sb)">
+      <summary>Old to-do list without times, moved into "notes" at startup</summary>
+      <default>[]</default>
+    </key>
+    <key name="notes" type="a(sbx)">
+      <summary>To-do list as (text, done, due), the current task first</summary>
+      <description>due is seconds since 1970, 0 for no reminder, negative once you have seen it.</description>
+      <default>[]</default>
+    </key>
+  </schema>
+</schemalist>
