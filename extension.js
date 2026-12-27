@@ -35,7 +35,6 @@ const TAP_SECONDS = 8;
 const TAP_REACH = 24; // the mouse may move this far before the cat gets up
 const FOLLOW_SECONDS = 60; // of a still mouse, then the cat wanders off
 const LOOK_SECONDS = 5 * 60;
-const EVENT_LEAD = 10 * 60;
 const EVENT_SECONDS = 60;
 const AGENDA_WAIT = 20; // after login, while calendars load
 const TASKS_EVERY = 5 * 60;
@@ -280,6 +279,9 @@ export default class PetCat extends Extension {
         heading('Company');
         menu.addMenuItem(this._switch('Follow and tap my mouse', 'follow-mouse'));
         menu.addMenuItem(this._switch('Calendar events and tasks', 'calendar'));
+        menu.addMenuItem(this._choice('Remind me before events', 'event-minutes', {
+            '5 min': 5, '10 min': 10, '15 min': 15, '30 min': 30, '1 hour': 60,
+        }));
         menu.addMenuItem(this._switch('Water, eyes and bedtime', 'care-reminders'));
         menu.addMenuItem(this._switch('Battery, RAM and storage', 'laptop-warnings'));
         menu.addMenuItem(this._switch('Dance to music', 'dance'));
@@ -698,7 +700,8 @@ export default class PetCat extends Extension {
         }
 
         const events = this._calendar(now);
-        for (const {id, date, summary} of startingWithin(events, now, EVENT_LEAD)) {
+        const lead = this._settings.get_int('event-minutes') * 60;
+        for (const {id, date, summary} of startingWithin(events, now, lead)) {
             const key = `${id} ${date.getTime()}`;
             if (told.events.has(key))
                 continue;

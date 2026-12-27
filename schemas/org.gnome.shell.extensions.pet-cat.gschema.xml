@@ -20,6 +20,7 @@
     <key name="dance" type="b"><default>true</default></key>
     <key name="follow-mouse" type="b"><default>true</default></key>
     <key name="calendar" type="b"><default>true</default></key>
+    <key name="event-minutes" type="i"><range min="1" max="180"/><default>10</default></key>
     <key name="guard" type="b"><default>true</default></key>
     <key name="guard-sites" type="s">
       <summary>Pages covered during focus, by name, separated by commas</summary>
