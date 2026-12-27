@@ -43,6 +43,9 @@ const PLAY_SECONDS = 20;
 const PET_TRAVEL = 250; // px of stroking that counts as petting
 const DRAG_START = 8;
 const MILLIS_MS = 47; // not a round number, so the last digit keeps changing
+const CHEW_MS = 180;
+const CHEWS = 3; // per bite
+const BITE = 3; // fish columns
 const DANCE_SECONDS = 8;
 const DANCE_AGAIN = 60;
 const RING_SECONDS = 60;
@@ -1208,6 +1211,8 @@ export default class PetCat extends Extension {
     // Games: play(now) runs once a second and returns the bubble text.
 
     _endGame() {
+        if (this._game?.eatId)
+            GLib.source_remove(this._game.eatId);
         this._game?.treat?.destroy();
         this._game = null;
     }
@@ -1217,10 +1222,11 @@ export default class PetCat extends Extension {
         const toRight = this._cat.x < (this._left + this._right) / 2;
         const px = this._px;
         const w = FISH_WIDTH * px, h = FISH_HEIGHT * px;
+        let eaten = 0;
         const treat = new St.DrawingArea({width: w, height: h});
         treat.connect('repaint', area => {
             const cr = area.get_context();
-            paintFish(cr, !toRight, px);
+            paintFish(cr, !toRight, px, eaten);
             cr.$dispose();
         });
         this._world.add_child(treat);
@@ -1231,20 +1237,62 @@ export default class PetCat extends Extension {
         treat.ease({y: floor, duration: 700, mode: Clutter.AnimationMode.EASE_OUT_BOUNCE});
         this._goTo({x: toRight ? x - this._w : x + w, y: this._floor});
 
-        let until = null;
-        this._game = {treat, play: now => {
+        const eat = () => {
+            this._flip = !toRight;
+            let chews = 0;
+            return GLib.timeout_add(GLib.PRIORITY_DEFAULT, CHEW_MS, () => {
+                if (this._menu.isOpen)
+                    return GLib.SOURCE_CONTINUE;
+                chews++;
+                this._draw(chews % 2 ? 'chew' : 'stretch');
+                if (chews % CHEWS)
+                    return GLib.SOURCE_CONTINUE;
+                eaten += BITE;
+                treat.queue_repaint();
+                this._crumbs(toRight ? x + eaten * px : x + w - eaten * px, floor + h / 2);
+                if (eaten < FISH_WIDTH) {
+                    this._place({x: this._cat.x + (toRight ? BITE : -BITE) * px, y: this._cat.y});
+                    return GLib.SOURCE_CONTINUE;
+                }
+                this._game.eatId = 0;
+                this._endGame();
+                this._draw('blink');
+                this._hearts();
+                this._restlessAt = clock() + 10;
+                this._tell('Yum. Thank you!', 4);
+                this._second();
+                return GLib.SOURCE_REMOVE;
+            });
+        };
+        this._game = {treat, play: () => {
             if (this._stepId)
                 return 'Fish!';
-            until ??= now + 3;
-            this._draw(this._pose === 'sit' ? 'blink' : 'sit');
-            if (now < until)
-                return 'Nom nom nom...';
-            this._endGame();
-            this._hearts();
-            this._restlessAt = now + 10;
-            this._tell('Yum. Thank you!', 4, now);
-            return '';
+            this._game.eatId ??= eat();
+            return 'Nom nom nom...';
         }};
+    }
+
+    _crumbs(x, y) {
+        if (!St.Settings.get().enable_animations)
+            return;
+        for (let i = 0; i < 4; i++) {
+            const crumb = new St.Widget({
+                style_class: 'pet-cat-crumb', width: this._px, height: this._px, x, y,
+            });
+            this._world.add_child(crumb);
+            crumb.ease({
+                x: x + (i - 1.5) * 5 * this._px,
+                duration: 450,
+                mode: Clutter.AnimationMode.LINEAR,
+            });
+            crumb.ease({
+                y: this._floor + this._h - this._px,
+                opacity: 0,
+                duration: 450,
+                mode: Clutter.AnimationMode.EASE_IN_BACK,
+                onComplete: () => crumb.destroy(),
+            });
+        }
     }
 
     _playChase() {

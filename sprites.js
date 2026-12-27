@@ -168,6 +168,24 @@ KOOKKKKKK.............
 ..KOK.....KOOOOOOOOK..
 ..KWK......KOOOOOOOWWK
 ..KKK.......KKKKKKKKKK`,
+    // Head down like in stretch, with the mouth open.
+    chew: `
+
+
+
+.KK...................
+KOOK..................
+KOOKKKKKK.............
+.KOOODOODKK...........
+..KOOODOODOKK.KK...KK.
+..KOOOODOODOKKOOKKKOOK
+..KOOOOODOOOOOOOOOOOOK
+..KOOOOOOOODOOKKOOKKOK
+..KOOOKKOOOOOOOWWPWOOK
+..KOOK..KKOOOOOWKKKWOK
+..KOK.....KOOOOWKPPKK.
+..KWK......KOOOOWKKWWK
+..KKK.......KKKKKKKKKK`,
 };
 
 // B outline, S scales, L belly, F fins, E eye
@@ -210,6 +228,9 @@ export function paint(cr, name, flip, px, colour) {
 
 export const furAndOutline = colour => [PALETTES[colour].O, PALETTES[colour].K];
 
-export function paintFish(cr, flip, px) {
-    paintGrid(cr, FISH, FISH_PALETTE, FISH_WIDTH, flip, px);
+// eaten: how many columns are gone, from the head on, with a jagged edge.
+export function paintFish(cr, flip, px, eaten = 0) {
+    const left = FISH.split('\n').map((row, y) =>
+        [...row].map((c, x) => eaten && x < eaten + y % 2 ? '.' : c).join('')).join('\n');
+    paintGrid(cr, left, FISH_PALETTE, FISH_WIDTH, flip, px);
 }

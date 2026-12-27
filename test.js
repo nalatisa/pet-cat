@@ -179,8 +179,8 @@ eq(['brave-browser', 'org.mozilla.firefox', 'code', null].map(isBrowser).join(),
 for (const [name, grid] of Object.entries(SPRITES)) {
     const rows = grid.split('\n').slice(1);
     eq(rows.length, HEIGHT, `${name} height`);
-    if (name.startsWith('tap'))
-        rows.forEach((row, y) => eq(row.length, WIDTH, `${name} row ${y}`));
+    if (name.startsWith('tap') || name === 'chew')
+        rows.forEach((row, y) => eq(row.length || WIDTH, WIDTH, `${name} row ${y}`));
 }
 
 // Agenda, also seen from 13:10 on 27 December.

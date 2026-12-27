@@ -125,3 +125,6 @@
 .pet-cat-cover-button.main:focus {
     background-color: #6b4030;
 }
+.pet-cat-crumb {
+    background-color: #6badd1;
+}
