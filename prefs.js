@@ -1,5 +1,6 @@
 import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
+import 'gi://GdkWayland'; // for set_application_id
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
@@ -8,7 +9,9 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 
 import {loadNotes, saveNotes, when} from './notes.js';
 import {parseReminder} from './reminders.js';
+import {HEIGHT, WIDTH, paint} from './sprites.js';
 
+const LOGO_PX = 5; // px per sprite pixel
 const COLOURS = {White: 'white', Black: 'black', Grey: 'grey', Orange: 'orange'};
 const CSS = `
 .pet-cat-colour { min-width: 32px; min-height: 32px; padding: 0; border: 1px solid alpha(currentColor, 0.3); }
@@ -28,11 +31,43 @@ export default class PetCatPreferences extends ExtensionPreferences {
         css.load_from_string(CSS);
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        ownIcon(window);
         window.add(notesPage(settings, window));
         window.add(looksPage(settings));
         window.add(timerPage(settings));
         window.add(remindersPage(settings));
     }
+}
+
+// GNOME opens this window as part of its Extensions app. With the launcher's name,
+// the dock shows the cat instead.
+function ownIcon(window) {
+    window.connect('map', () => {
+        window.get_surface().set_application_id?.('pet-cat'); // Wayland only
+    });
+}
+
+// The cat in its own colour, with its name.
+function logo(settings) {
+    const area = new Gtk.DrawingArea({
+        content_width: WIDTH * LOGO_PX, content_height: HEIGHT * LOGO_PX, halign: Gtk.Align.CENTER,
+    });
+    area.set_draw_func((_area, cr) => {
+        paint(cr, 'sit', false, LOGO_PX, settings.get_string('colour'));
+        cr.$dispose();
+    });
+    const name = new Gtk.Label({css_classes: ['title-2']});
+    const show = () => {
+        name.label = settings.get_string('name') || 'Pet Cat';
+        area.queue_draw();
+    };
+    settings.connect('changed::name', show);
+    settings.connect('changed::colour', show);
+    show();
+    const box = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 8});
+    box.append(area);
+    box.append(name);
+    return group('', [box]);
 }
 
 // Rows
@@ -185,7 +220,7 @@ function notesPage(settings, window) {
     };
     settings.connect('changed::items', draw);
     draw();
-    return page('Notes', 'view-list-symbolic', [group('', [add]), open, finished]);
+    return page('Notes', 'view-list-symbolic', [logo(settings), group('', [add]), open, finished]);
 }
 
 // Looks
@@ -219,6 +254,7 @@ function looksPage(settings) {
     settings.connect('changed::colour', show);
 
     return page('Looks', 'applications-graphics-symbolic', [
+        logo(settings),
         group('', [
             toggle(settings, 'shown', 'Show cat', 'Hiding the cat also stops the timer'),
             name,
